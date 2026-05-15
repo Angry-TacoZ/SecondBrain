@@ -82,6 +82,22 @@ public class Player2NpcSynchronizer {
     }
 
     /**
+     * Returns true when there are existing Player2 NPCs in memory or persisted configs.
+     * This lets the server avoid probing the Player2 API on every normal player join
+     * when the feature is not in use.
+     */
+    public boolean hasPlayer2CharactersConfigured() {
+        boolean hasLoadedPlayer2Npc = !getNpcUuidsPlayer2().isEmpty();
+        if (hasLoadedPlayer2Npc) {
+            return true;
+        }
+
+        return configProvider.getNpcConfigs().stream()
+                .filter(Objects::nonNull)
+                .anyMatch(config -> config.getLlmType() == LLMType.PLAYER2);
+    }
+
+    /**
      * Periodically sends health checks to the player2 API.
      */
     private void scheduleHeartBeats() {

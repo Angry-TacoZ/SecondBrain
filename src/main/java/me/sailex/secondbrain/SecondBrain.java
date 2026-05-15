@@ -65,7 +65,7 @@ public class SecondBrain implements ModInitializer {
 
     private void syncOnPlayerLoad(Player2NpcSynchronizer synchronizer) {
         ServerEntityEvents.ENTITY_LOAD.register((entity, world) -> {
-            if (entity.isPlayer() && isFirstPlayerJoins) {
+            if (entity.isPlayer() && isFirstPlayerJoins && synchronizer.hasPlayer2CharactersConfigured()) {
                 synchronizer.syncCharacters(world.getServer(), (PlayerEntity) entity);
                 isFirstPlayerJoins = false;
             }

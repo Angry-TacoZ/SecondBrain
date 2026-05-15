@@ -106,6 +106,7 @@ $RECYCLE.BIN/
 *.lnk
 
 .gradle
+.gradle-user-home/
 build/
 
 # Ignore Gradle GUI NPCConfig

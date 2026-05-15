@@ -37,6 +37,7 @@ class NPCEventHandler(
         ArrayBlockingQueue(10),
         ThreadPoolExecutor.DiscardPolicy()
     )
+    private val runtimeSupervisor = AgentRuntimeSupervisor(controller, config.npcName)
 
     /**
      * Processes an event asynchronously by allowing call actions from llm using the specified prompt.
@@ -55,18 +56,28 @@ class NPCEventHandler(
             history.add(response)
 
             val parsedMessage = parse(response.message)
-            val succeeded = execute(parsedMessage.command)
-            if (!succeeded) {
-                return@runAsync
+            val command = parsedMessage.command?.trim().orEmpty()
+            val message = parsedMessage.message?.trim().orEmpty()
+
+            if (command.isNotEmpty()) {
+                val succeeded = execute(command)
+                if (!succeeded) {
+                    return@runAsync
+                }
             }
 
             //prevent printing multiple times the same when llm is running in command syntax errors
-            if (parsedMessage.message != history.getLastMessage()) {
+            if (message.isNotEmpty() && message != history.getLastMessage()) {
                 if (llmClient is Player2APIClient && config.isTTS) {
-                    llmClient.startTextToSpeech(parsedMessage.message)
+                    llmClient.startTextToSpeech(message)
                 } else {
-                    controller.controllerExtras.chat(parsedMessage.message)
+                    controller.controllerExtras.chat(message)
                 }
+            } else if (command.isEmpty() && message.isEmpty()) {
+                throw CustomEventException(
+                    "The selected model returned neither a usable command nor a message. Please try a more capable model or adjust the prompt.",
+                    IllegalStateException("Missing command and message in LLM response")
+                )
             }
         }, executorService)
             .exceptionally {
@@ -77,6 +88,7 @@ class NPCEventHandler(
     }
 
     override fun stopService() {
+        runtimeSupervisor.stopService()
         executorService.shutdownNow()
     }
 
@@ -86,14 +98,13 @@ class NPCEventHandler(
 
     //TODO: refactor this into own class
     private fun parse(content: String): CommandMessage {
+        val cleanedContent = sanitizeResponse(content)
         return try {
-            parseContent(content)
+            parseContent(cleanedContent)
         } catch (_: JsonParseException) {
-            val cleanedContent = content
-                .replace("```json", "")
-                .replace("```", "")
+            val extractedJson = extractJsonObject(cleanedContent)
             try {
-                parseContent(cleanedContent)
+                parseContent(extractedJson)
             } catch (e: JsonParseException) {
                 throw CustomEventException("The selected model may be too small to understand the context or to reliably produce valid JSON. " +
                         "Please switch to a larger or more capable LLM model.", e)
@@ -105,7 +116,46 @@ class NPCEventHandler(
         return gson.fromJson(content, CommandMessage::class.java)
     }
 
+    private fun sanitizeResponse(content: String): String {
+        return content
+            .replace("```json", "", ignoreCase = true)
+            .replace("```", "")
+            .trim()
+    }
+
+    private fun extractJsonObject(content: String): String {
+        val startIndex = content.indexOf('{')
+        if (startIndex == -1) {
+            return content
+        }
+
+        var depth = 0
+        for (index in startIndex until content.length) {
+            when (content[index]) {
+                '{' -> depth++
+                '}' -> {
+                    depth--
+                    if (depth == 0) {
+                        return content.substring(startIndex, index + 1)
+                    }
+                }
+            }
+        }
+
+        return content.substring(startIndex)
+    }
+
     fun execute(command: String): Boolean {
+        if (command.isBlank()) {
+            LogUtil.info("Skipping blank command returned by model.")
+            return true
+        }
+
+        if (!runtimeSupervisor.canAcceptCommand()) {
+            LogUtil.info("Skipping command while NPC '${config.npcName}' is recovering from a stuck action.")
+            return false
+        }
+
         var successful = true
         val cmdExecutor = controller.commandExecutor
         val commandWithPrefix = if (cmdExecutor.isClientCommand(command)) {
@@ -113,6 +163,7 @@ class NPCEventHandler(
         } else {
             cmdExecutor.commandPrefix + command
         }
+        runtimeSupervisor.beginCommand(commandWithPrefix)
         cmdExecutor.execute(commandWithPrefix, {
             controller.runUserTask(LookAtOwnerTask())
 //            if (queueIsEmpty()) {
@@ -120,6 +171,7 @@ class NPCEventHandler(
 //            }
         }, {
             successful = false
+            runtimeSupervisor.markCommandFailed(commandWithPrefix, it.message ?: "Unknown command error")
             this.onEvent(Instructions.COMMAND_ERROR_PROMPT.format(commandWithPrefix, it.message))
             LogUtil.error("Error executing command: $commandWithPrefix", it)
         })
@@ -127,8 +179,8 @@ class NPCEventHandler(
     }
 
     data class CommandMessage(
-        val command: String,
-        val message: String
+        val command: String? = null,
+        val message: String? = ""
     )
 
     private fun buildErrorMessage(exception: Throwable): String? {

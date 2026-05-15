@@ -157,8 +157,8 @@ public class Instructions {
                 .collect(Collectors.joining("\n"));
 
         if (llmType.equals(LLMType.OLLAMA)) {
-            return Instructions.LLM_SYSTEM_PROMPT.formatted(formattedCommands, npcName, llmDefaultPrompt);
+            return Instructions.OLLAMA_SYSTEM_PROMPT.formatted(formattedCommands, npcName, llmDefaultPrompt);
         }
-        return Instructions.OLLAMA_SYSTEM_PROMPT.formatted(npcName, llmDefaultPrompt, formattedCommands);
+        return Instructions.LLM_SYSTEM_PROMPT.formatted(npcName, llmDefaultPrompt, formattedCommands);
 	}
 }

@@ -21,8 +21,13 @@ val modName = rootProject.extra["mod.name"].toString()
 val jarName = ("$modName-$mcVersion-v$version-$stage")
 val owoLib = properties["owo_version"].toString()
 val fabricLangKotlin = properties["fabric_lang_kotlin"].toString()
+val is26Target = mcVersion.startsWith("26.")
 
-val stringJavaVersion = if (stonecutter.eval(mcVersion, ">=1.20.6")) "21" else "17"
+val stringJavaVersion = when {
+    is26Target -> "25"
+    stonecutter.eval(mcVersion, ">=1.20.6") -> "21"
+    else -> "17"
+}
 
 repositories {
     gradlePluginPortal()
@@ -40,7 +45,11 @@ dependencies {
     }
 
     minecraft("com.mojang:minecraft:$mcVersion")
-    mappings("net.fabricmc:yarn:$mcVersion+build.${property("deps.yarn_build")}:v2")
+    if (is26Target) {
+        mappings(loom.officialMojangMappings())
+    } else {
+        mappings("net.fabricmc:yarn:$mcVersion+build.${property("deps.yarn_build")}:v2")
+    }
     modImplementation("net.fabricmc:fabric-loader:$fabricLoaderVersion")
     include(modImplementation("net.fabricmc.fabric-api:fabric-api:${property("deps.fapi")}+$mcVersion")!!)
     include(modImplementation("net.fabricmc:fabric-language-kotlin:$fabricLangKotlin")!!)
